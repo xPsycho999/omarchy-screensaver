@@ -1,4 +1,4 @@
-use std::{collections::HashMap, env, fs, path::PathBuf, process::Command};
+use std::{collections::HashMap, env, fs, path::PathBuf, process::Command, sync::Arc};
 
 use anyhow::{Context, Result, anyhow};
 use fontdue::{Font, FontSettings, Metrics};
@@ -23,7 +23,8 @@ pub struct Damage {
 }
 
 pub struct Rasterizer {
-    font: Font,
+    /// Shared by every output's rasterizer: the parsed font is tens of megabytes.
+    font: Arc<Font>,
     font_px: f32,
     glyphs: HashMap<(char, i32), Glyph>,
     cell_width: i32,
@@ -45,10 +46,10 @@ impl Rasterizer {
             },
         )
         .map_err(|error| anyhow!("cannot parse monospace font {}: {error}", path.display()))?;
-        Self::with_font(font, FONT_PX)
+        Self::with_font(Arc::new(font), FONT_PX)
     }
 
-    fn with_font(font: Font, font_px: f32) -> Result<Self> {
+    fn with_font(font: Arc<Font>, font_px: f32) -> Result<Self> {
         let line = font
             .horizontal_line_metrics(font_px)
             .context("selected font has no horizontal metrics")?;
@@ -81,7 +82,7 @@ impl Rasterizer {
             }
             font_px -= 1.0;
         }
-        Self::with_font(self.font.clone(), font_px)
+        Self::with_font(Arc::clone(&self.font), font_px)
     }
 
     pub fn font_px(&self) -> f32 {
@@ -552,6 +553,16 @@ mod tests {
         };
         let fitted = rasterizer.fitted(100, 85).expect("fitted rasterizer");
         assert_eq!(fitted.font_px(), MIN_FONT_PX);
+    }
+
+    #[test]
+    fn fitted_rasterizers_share_the_font() {
+        let Ok(rasterizer) = Rasterizer::load() else {
+            eprintln!("no monospace font; skipping");
+            return;
+        };
+        let fitted = rasterizer.fitted(1080, 85).expect("fitted rasterizer");
+        assert!(Arc::ptr_eq(&rasterizer.font, &fitted.font));
     }
 
     #[test]
